@@ -255,12 +255,45 @@
 
   /* ---------- φρεσκάδα ---------- */
   var freshPromise = null;
+  function athensDateStr(d) {
+    try {
+      return new Intl.DateTimeFormat('en-CA', {
+        timeZone: 'Europe/Athens', year: 'numeric', month: '2-digit', day: '2-digit'
+      }).format(d || new Date()); // YYYY-MM-DD
+    } catch (e) {
+      return new Date().toISOString().slice(0, 10);
+    }
+  }
+  function freshnessState(j) {
+    var st = j.stale ? 'expired' : (j.expiring_soon ? 'soon' : 'ok');
+    // Το stale/expiring_soon είναι παγωμένα τη στιγμή που έγραψε ο producer.
+    // Αν ο producer έχει καιρό να τρέξει, ξαναϋπόλογισέ τα από το period.end.
+    var end = j.period && j.period.end;
+    if (end) {
+      var days = Math.round((Date.parse(end + 'T00:00:00Z') - Date.parse(athensDateStr() + 'T00:00:00Z')) / 86400000);
+      if (!isNaN(days)) {
+        if (days < 0) st = 'expired';
+        else if (days <= 3 && st === 'ok') st = 'soon';
+        var copy = {};
+        for (var k in j) { if (Object.prototype.hasOwnProperty.call(j, k)) copy[k] = j[k]; }
+        copy.stale = st === 'expired';
+        copy.expiring_soon = st === 'soon';
+        copy.expires_in_days = days;
+        j = copy;
+      }
+    }
+    return { state: st, data: j };
+  }
   function freshness() {
     if (!freshPromise) {
       freshPromise = fetch(KA.pages_base + 'data/freshness.json', { cache: 'no-cache' })
         .then(function (r) { return r.ok ? r.json() : null; })
         .then(function (j) {
-          if (j) { set({ freshness: j, freshnessState: j.stale ? 'expired' : (j.expiring_soon ? 'soon' : 'ok') }); }
+          if (j) {
+            var x = freshnessState(j);
+            set({ freshness: x.data, freshnessState: x.state });
+            return x.data;
+          }
           return j;
         })
         .catch(function () { freshPromise = null; return null; });
