@@ -202,29 +202,37 @@ export function selectedStop(): any {
   const stops = state.stops || [];
   return stops.find((s: any) => String(s.stop_code) === String(state.selected)) || stops[0] || null;
 }
-export async function computeNextBus() {
-  const s = selectedStop();
-  if (!s) { set({ nextBus: null }); return null; }
-  const now = athensNow();
-  // Ζωντανά πρώτα.
+async function nextForStop(s: any, now: any): Promise<any> {
+  if (!s) return null;
   if (s.arrivals_status === 'live' && (s.arrivals || []).length) {
     const a = s.arrivals.slice().sort((x: any, y: any) => x.minutes - y.minutes)[0];
-    set({ nextBus: { minutes: a.minutes, line: a.line, toward: a.toward, live: true, stop: s.stopName, ts: Date.now() } });
-    return state.nextBus;
+    return { minutes: a.minutes, line: a.line, toward: a.toward, live: true, stop: s.stopName || s.stop_name, ts: Date.now() };
   }
-  // Αλλιώς στατικό GTFS across γραμμές της στάσης.
-  const routes = s.routes || [];
   let best: any = null;
-  for (const rt of routes.slice(0, 8)) {
+  for (const rt of (s.routes || []).slice(0, 8)) {
     const entry = await indexEntryForDisplay(rt.route_short_name || rt.display || '');
     if (!entry) continue;
-    const dirs = entry.directions || [];
-    for (const dir of dirs.slice(0, 2)) {
+    for (const dir of (entry.directions || []).slice(0, 2)) {
       const { next } = await nextDepartures(entry.file, s.stop_code, dir.direction_id, now, 1);
       if (next.length) {
         const mins = next[0].abs - now.minutes;
-        if (!best || mins < best.minutes) best = { minutes: mins, line: entry.display, toward: dir.toward, live: false, stop: s.stopName, ts: Date.now(), hhmm: next[0].hhmm, plus: next[0].plus };
+        if (!best || mins < best.minutes) best = { minutes: mins, line: entry.display, toward: dir.toward, live: false, stop: s.stopName || s.stop_name, ts: Date.now(), hhmm: next[0].hhmm, plus: next[0].plus };
       }
+    }
+  }
+  return best;
+}
+export async function computeNextBus() {
+  const now = athensNow();
+  const s = selectedStop();
+  let best = await nextForStop(s, now);
+  // Αν η επιλεγμένη στάση δεν έχει υπηρεσία σήμερα (π.χ. αργία), ψάξε στις κοντινές.
+  if (!best) {
+    for (const other of (state.stops || []).slice(0, 6)) {
+      if (s && String(other.stop_code) === String(s.stop_code)) continue;
+      const cand = await nextForStop(other, now);
+      if (cand && (!best || cand.minutes < best.minutes)) best = cand;
+      if (best) break;
     }
   }
   set({ nextBus: best });
