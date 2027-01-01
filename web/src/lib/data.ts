@@ -29,10 +29,24 @@ export async function loadWeather() {
   const d = r.data || {};
   const w = d.current || d.weather || d;
   const temp = w.temp ?? w.temperature ?? w.temperature_2m ?? null;
-  const desc = w.desc || w.description || w.condition || '';
   const code = w.code ?? w.weather_code ?? null;
+  const desc = w.desc || w.description || w.condition || wmoDesc(code);
   set({ weather: { temp, desc, code, humidity: w.humidity ?? w.relative_humidity_2m ?? null, wind: w.wind ?? w.wind_speed_10m ?? null, ts: r.ts, stale: r.stale, ok: r.ok && temp != null } });
   return state.weather;
+}
+export function wmoDesc(code: number | null): string {
+  if (code == null) return '';
+  if (code === 0) return 'Αίθριος';
+  if (code <= 2) return 'Λίγα σύννεφα';
+  if (code === 3) return 'Συννεφιά';
+  if (code >= 45 && code <= 48) return 'Ομίχλη';
+  if (code >= 51 && code <= 57) return 'Ψιλή βροχή';
+  if (code >= 61 && code <= 67) return 'Βροχή';
+  if (code >= 71 && code <= 77) return 'Χιόνι';
+  if (code >= 80 && code <= 82) return 'Μπόρες';
+  if (code >= 85 && code <= 86) return 'Χιονόνερο';
+  if (code >= 95) return 'Καταιγίδα';
+  return 'Συννεφιά';
 }
 export function weatherIcon(w: any): string {
   const c = w && w.code; const d = (w && w.desc) || '';

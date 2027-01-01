@@ -19,7 +19,9 @@ export async function activeServicesFor(dateStr: string): Promise<string[]> {
   const cal = await loadCalendar();
   if (!cal) return [];
   if (cal.meta && cal.meta.date_athens === dateStr && Array.isArray(cal.active_today)) return cal.active_today;
-  const dk = dayKey(dateStr);
+  // Το GTFS calendar χρησιμοποιεί ΠΛΗΡΗ ονόματα ημερών (monday…sunday).
+  const FULL = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
+  const dk = FULL[new Date(dateStr + 'T12:00:00Z').getUTCDay()];
   const out: string[] = [];
   const services = cal.services || {};
   for (const id of Object.keys(services)) {
