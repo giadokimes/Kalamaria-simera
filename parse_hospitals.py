@@ -79,7 +79,8 @@ def find_excel_url():
 def fetch_and_parse():
     excel_url = find_excel_url()
     
-    response = requests.get(excel_url, headers=HEADERS)
+    response = requests.get(excel_url, headers=HEADERS, timeout=60)
+    response.raise_for_status()
     df = pd.read_excel(io.BytesIO(response.content), header=None)
     date_row = df.iloc[2]
     now = athens_now()
@@ -114,7 +115,7 @@ def fetch_and_parse():
     for hosp_name, specs in hospitals_data.items():
         if len(specs) > 0:
             info = HOSPITAL_INFO.get(hosp_name, {"address": "Δ/νση μη διαθέσιμη", "phone": None})
-            result.append({"name": hosp_name, "address": info["address"], "phone": info["phone"], "specialties": list(specs)})
+            result.append({"name": hosp_name, "address": info["address"], "phone": info["phone"], "specialties": sorted(specs)})
     return result
 
 if __name__ == "__main__":
