@@ -67,7 +67,11 @@ export function renderTransit() {
   } else if (schedArr.length) {
     arrivalsHtml = `<div class="live-tag sched"><i></i>ΚΑΤΑ ΠΡΟΓΡΑΜΜΑ (GTFS)</div>` + schedArr.map((a) => arrivalRow(a, false)).join('');
   } else {
-    arrivalsHtml = `<div class="state-block none"><b>Δεν υπάρχει επόμενη αναχώρηση τώρα</b><span>Η εξυπηρέτηση μπορεί να ολοκληρώθηκε για σήμερα.</span></div>`;
+    const nb = state.nextBus;
+    const hint = nb && s && nb.stop !== (s.stopName || s.stop_name)
+      ? `<div class="state-block warn"><b>Η στάση αυτή δεν έχει υπηρεσία τώρα</b><span>Κοντινότερη αναχώρηση στο δίκτυο: <strong>${esc(nb.line)}</strong> από «${esc(nb.stop)}» σε <strong>${nb.minutes}′</strong>${nb.toward ? ' προς ' + esc(nb.toward) : ''}.</span><button class="btn small" data-go="now">Δες στην Αρχική</button></div>`
+      : `<div class="state-block none"><b>Δεν υπάρχει επόμενη αναχώρηση τώρα</b><span>Η εξυπηρέτηση μπορεί να ολοκληρώθηκε για σήμερα.</span></div>`;
+    arrivalsHtml = hint;
   }
   const lastHtml = schedLast != null ? `<p class="last-bus">Τελευταία αναχώρηση: <strong>${esc(fmt(schedLast))}</strong> · κατά πρόγραμμα</p>` : '';
   const linesHtml = (s && s.routes || []).slice(0, 12).map((rt: any) => `<button class="line-pill" data-line="${esc(rt.route_short_name || rt.display || '')}">${esc(rt.route_short_name || rt.display || '')}</button>`).join('');

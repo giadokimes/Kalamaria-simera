@@ -56,6 +56,7 @@ function check(name, ok) { results.push([name, !!ok]); }
 check('hero renders', await until(() => $('#view-now .hero')));
 check('clock ticks', await until(() => $('.hc-time') && $('.hc-time').textContent !== '--:--'));
 check('next-bus hero (live or GTFS schedule)', await until(() => $('#view-now .hero-bus')));
+check('hero shows a real countdown (not empty)', await until(() => { const n = $('#view-now .hb-num'); return n && /^\d+$/.test(n.textContent.trim()); }, 12000));
 check('quick actions present', $$('#view-now .qa').length >= 5);
 check('cards render', await until(() => $$('#view-now .card').length >= 3));
 
@@ -73,8 +74,6 @@ check('stop chips populated', await until(() => $$('#view-transit .stop-chip').l
 check('arrivals or explicit state', await until(() => $$('#view-transit .arr-row').length > 0 || $('#view-transit .state-block')));
 check('line pills present', await until(() => $$('#view-transit .line-pill').length >= 1));
 if (!$('#view-transit .line-pill')) {
-  console.log('DEBUG transit chips=', $$('#view-transit .stop-chip').length, 'head=', !!$('#view-transit .stop-head'), 'pills=', $$('#view-transit .line-pill').length);
-  console.log('DEBUG transit html tail:', ($('#view-transit').innerHTML || '').slice(-900));
 }
 
 // line modal: pick a line that exists in the static OSETH index

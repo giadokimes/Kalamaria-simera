@@ -1,9 +1,9 @@
 // Κεντρικοί loaders: ζωντανά + στατικά, πάντα με last-good και ρητή φρεσκάδα.
 import { api, localData } from './api';
 import { set, state, local } from './store';
-import { athensNow, ageMin, addDays } from './time';
+import { athensNow, ageMin, addDays, fmtMin } from './time';
 import { currentPos, distKm } from './geo';
-import { loadCatalog, nearestStops, nextDepartures, indexEntryForDisplay, loadIndex } from './gtfs';
+import { loadCatalog, nearestStops, nextDepartures, indexEntryForDisplay, loadIndex, loadTimetable, activeServicesFor } from './gtfs';
 
 /* ---------- Μετρό (στατικό ωράριο, ρητή πηγή) ---------- */
 const FIRST = 5 * 60 + 15;
@@ -222,6 +222,42 @@ async function nextForStop(s: any, now: any): Promise<any> {
   }
   return best;
 }
+// Fallback σε όλο το δίκτυο Καλαμαριάς: βρίσκει την επόμενη πραγματική αναχώρηση
+// οποιασδήποτε γραμμής που ΤΡΕΧΕΙ σήμερα (σημαντικό σε αργίες που λίγες γραμμές λειτουργούν).
+async function nextAcrossNetwork(now: any): Promise<any> {
+  const [cat, idx] = await Promise.all([loadCatalog(), loadIndex()]);
+  if (!cat || !idx) return null;
+  const stopByCode: Record<string, any> = {};
+  for (const s of cat.stops || []) stopByCode[String(s.stop_code)] = s;
+  const active = await activeServicesFor(now.dateStr);
+  if (!active.length) return null;
+  const p = currentPos();
+  let best: any = null;
+  for (const entry of idx.lines || []) {
+    const tt = await loadTimetable(entry.file);
+    if (!tt || !Array.isArray(tt.entries)) continue;
+    const runs = tt.entries.some((en: any) => Object.keys(en.by_service || {}).some((k) => active.includes(k)));
+    if (!runs) continue;
+    for (const en of tt.entries) {
+      const stop = stopByCode[String(en.stop_code)];
+      if (!stop) continue;
+      const dir = (entry.directions || []).find((d: any) => String(d.direction_id) === String(en.direction_id));
+      for (const sid of Object.keys(en.by_service || {})) {
+        if (!active.includes(sid)) continue;
+        for (const t of en.by_service[sid]) {
+          const m = String(t).match(/^(\d{1,2}):(\d{2})/);
+          if (!m) continue;
+          const mins = (+m[1]) * 60 + (+m[2]);
+          if (mins < now.minutes) continue;
+          const dist = distKm(p.lat, p.lng, stop.stop_lat, stop.stop_lon);
+          const cand = { minutes: mins - now.minutes, line: entry.display, toward: dir ? dir.toward : '', live: false, stop: stop.stop_name, ts: Date.now(), hhmm: fmtMin(mins), plus: mins >= 1440, dist };
+          if (!best || cand.minutes < best.minutes || (cand.minutes === best.minutes && cand.dist < best.dist)) best = cand;
+        }
+      }
+    }
+  }
+  return best;
+}
 export async function computeNextBus() {
   const now = athensNow();
   const s = selectedStop();
@@ -235,6 +271,8 @@ export async function computeNextBus() {
       if (best) break;
     }
   }
+  // Αλλιώς σε όλο το δίκτυο (γραμμές που τρέχουν σήμερα).
+  if (!best) best = await nextAcrossNetwork(now);
   set({ nextBus: best });
   return best;
 }
