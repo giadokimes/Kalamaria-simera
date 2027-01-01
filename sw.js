@@ -4,7 +4,7 @@
  */
 
 const VERSION = 'v47';
-const CACHE_PREFIX = 'kalamaria-info-';
+const CACHE_PREFIX = 'kalamaria-simera-';
 const CACHE_NAME = CACHE_PREFIX + VERSION;
 const KEEP_GENERATIONS = 2;
 const NET_TIMEOUT = 3500;

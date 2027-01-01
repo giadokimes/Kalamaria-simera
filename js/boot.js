@@ -108,7 +108,7 @@
     box.className = 'ka-brand';
     var im = document.createElement('img');
     im.src = 'icon-512.png';
-    im.alt = 'Έμβλημα Καλαμαριά-info';
+    im.alt = 'Έμβλημα Καλαμαριά Σήμερα';
     im.loading = 'lazy';
     im.decoding = 'async';
     im.width = 72;
@@ -116,7 +116,7 @@
     im.addEventListener('error', function () { im.style.display = 'none'; });
     var t = document.createElement('div');
     t.className = 'kb-t';
-    t.innerHTML = '<b>Καλαμαριά-info</b>' +
+    t.innerHTML = '<b>Καλαμαριά Σήμερα</b>' +
       '<span>Οδηγός πόλης για την Καλαμαριά. Μετρό, λεωφορεία, κίνηση, εφημερίες, πτήσεις.</span>' +
       '<em>ΕΚΔΟΣΗ ' + KA.esc(KA.version) + '</em>';
     box.appendChild(im);
@@ -155,7 +155,7 @@
     img.height = 128;
     img.addEventListener('error', function () { img.style.display = 'none'; });
     var b = document.createElement('b');
-    b.textContent = 'Καλαμαριά-info';
+    b.textContent = 'Καλαμαριά Σήμερα';
     var sp = document.createElement('span');
     sp.textContent = 'Για την Καλαμαριά';
     inner.appendChild(img);

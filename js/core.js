@@ -19,7 +19,7 @@
   var KA = root.KA || (root.KA = {});
   KA.version = '3.2';
   KA.api_base = 'https://kalamaria-api.sinoriakos.workers.dev';
-  KA.pages_base = 'https://kalamaria-info.pages.dev/';
+  KA.pages_base = './';
 
   /* ---------- utilities ---------- */
   function esc(s) {
@@ -377,7 +377,7 @@
   }
   function helpText() {
     var p = state.geo.phase;
-    if (p === 'insecure') return 'Η σελίδα δεν είναι σε HTTPS, οπότε ο browser μπλοκάρει την τοποθεσία. Άνοιξε https://kalamaria-info.pages.dev/';
+    if (p === 'insecure') return 'Η σελίδα δεν είναι σε HTTPS, οπότε ο browser μπλοκάρει την τοποθεσία. Άνοιξε https://giadokimes.github.io/Kalamaria-simera/';
     if (p === 'unavailable') return 'Η συσκευή δεν υποστηρίζει εντοπισμό θέσης.';
     if (p === 'denied') {
       if (isIOS && isStandalone) return 'Ρυθμίσεις → Απόρρητο & Ασφάλεια → Υπηρεσίες τοποθεσίας → η συντόμευση της εφαρμογής → «Κατά τη χρήση». Μετά ξανάνοιξε την εφαρμογή.';
