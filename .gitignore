@@ -2,3 +2,8 @@ __pycache__/
 *.pyc
 data/*.tmp
 data/**/*.tmp
+node_modules/
+dist/
+web/node_modules/
+web/dist/
+.test/

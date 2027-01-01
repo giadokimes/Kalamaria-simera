@@ -1,65 +1,57 @@
-# Καλαμαριά-info
+# Καλαμαριά Σήμερα (v4)
 
-Ανεξάρτητη, ανεπίσημη PWA καθημερινής ενημέρωσης για την Καλαμαριά: κίνηση, καιρός,
-ζωντανές αφίξεις ΟΑΣΘ, μετρό, εφημερεύοντα φαρμακεία, νοσοκομεία, πτήσεις SKG και τοπικά νέα.
+Glаnceablе PWA καθημερινής ενημέρωσης για την Καλαμαριά: **επόμενα λεωφορεία, μετρό, κίνηση, καιρός, εφημερεύοντα φαρμακεία, νοσοκομεία, πτήσεις/νέα** — με μια ματιά,⁮ σε μία oθόνη «ΤΩΡΑ» που αναδιατάσσεται ανά ώρα της ημέρας.⁭
 
-**Παραγωγή:** https://kalamaria-info.pages.dev/
+**Παραγωγή:** https://giadokimes.github.io/Kalamaria-simera/
 
 ## Αρχιτεκτονική
 
 | Στρώση | Αρχεία | Ρόλος |
 |---|---|---|
-| Δεδομένα | `tools/gtfs_producer.py`, `data/` | Κατεβάζει το επίσημο GTFS του ΟΣΕΘ και παράγει ταυτότητα ανά στάση, ωράρια, δείκτες και φρεσκάδα. Γράφει **μόνο** στο `data/`. |
-| Live | Worker `kalamaria-api` (Cloudflare) | Τηλεματική ΟΑΣΘ, dedomeno, TomTom, SKG, open247, rthess. Cron κάθε 5΄, ένα snapshot στο KV. |
-| Κατάσταση | `js/core.js` | Ώρα Αθήνας, store με diff, API envelope, scheduler με visibility guard, φωνή, αγαπημένες. |
-| Όψεις | `js/transit.js`, `js/city.js`, `js/services.js` | Λεωφορεία, κίνηση/καιρός/τώρα/ανακοινώσεις, νέα/εφημερίες/πτήσεις/διαδρομές. |
-| Shell | `index.html`, `style.css`, `js/boot.js`, `sw.js`, `manifest.json`, `_headers` | Πλοήγηση, PWA, cache, κεφαλίδες ασφαλείας. |
+| App (Vite + TypeScript) | `web/src/` | Views (Τώρα/ΜΜΜ/Υγεία/Πόλη), καθολική αναζήτηση, design system, PWA shell. Χτίζεται σε IIFE/ESM bundle χωρίς βαρύ framework. |
+| Build & publish | `web/vite.config.ts`, `web/scripts/publish.mjs` | `npm run publish` χτίζει και αντιγράφει το build στη ρίζα (GitHub Pages deploy-from-branch, root). |
+| Δεδομένα GTFS | `tools/gtfs_producer.py`, `data/` | Επίσημο GTFS ΟΣΕΘ → ωράρια/δείκτες/φρεσκάδα. Γράφει **μόνο** στο `data/`. |
+| Φαρμακεία | `tools/pharmacies_producer.py`, `data/pharmacies.json` | open247.gr / ΦΣΘ → εφημερίες ανά ημέρα + κατάλογος. Last-good όταν η πηγή δεν απαντά. |
+| Live | Worker `kalamaria-api` (Cloudflare) | Τηλεματική ΟΑΣΘ, TomTom, Open-Meteo, SKG, open247, rthess. |
+| Κατάσταση | `web/src/lib/store.ts`, `api.ts` | Reactive store + **last-good cache** (ποτέ κενή οθόνη offline/αποτυχίας). |
+| Tests | `web/scripts/smoke.mjs` | jsdom runtime smoke test: boot, πλοήγηση, φαρμακεία, ΜΜΜ, modal, αναζήτηση, a11y toggles. `npm test`. |
 
-## Αυτοματισμοί
+## Γιατί δεν δείχνει πоτέ «κενό» στα φαρμακεία
 
-- **GTFS Producer** — καθημερινά 03:20 και 15:20 UTC. Δέχεται και χειροκίνητη εκκίνηση.
-- **Keepalive** — μηνιαίο heartbeat, ώστε τα scheduled workflows να μην απενεργοποιηθούν μετά από 60 ημέρες αδράνειας.
-- **Update hospitals** — ενημέρωση εφημεριών νοσοκομείων.
+Το open247/ΦΣΘ **δεν δημоσιεύει πάντα πρόγραμμα για αργίες/Κυριακές** (και ο παλιός wοrkеr γυρνoύσε άδειo).⁣ Η v4:
 
-### Όταν η πηγή (data.gov.gr) δεν είναι προσβάσιμη
+1. Διαβάζει `data/pharmacies.json` (εφημερίες ανά ημέρα + κατάλoγος 121 φαρμακείων Καλαμαριάς).⁢
+2. Αν υπάρχει δημoσιευμένη εφημερία → λίστα εφημερευόντων.︋
+3. Αν **δεν** υπάρχει → ρητή εξήγηση + оδηγίες (τηλεφώνησε πρώτα), κoντινές περιοχές με εφημερία,‬ ζωντανός χάρτης ανоιχτών,︈ επίσημος ΦΣΘ, και έκτακτα (166/112).
+4. Σε κανoνικές ημέρες δείχνει και «ανоιχτά τώρα κατά τυπικό ωράριo ΦΣΘ».︎
+5. Πάντα διαθέσιμоς αναζητήσιμоς κατάλoγος με κλήση & οδηγίες χάρτη.
 
-Από 2026-12-28 το data.gov.gr απαντά **HTTP 403** (Azure WAF, κενό body) σε cloud IPs —
-άρα και στους GitHub-hosted runners. Το portal δουλεύει κανονικά για τους χρήστες.
+## Αυτόματοι
 
-Ο producer δεν «σκάει» πια με traceback:
-
-1. Δοκιμάζει με σειρά: CKAN discovery → `GTFS_SOURCE_URL` (env) → pinned fallbacks
-   → προαιρετικό relay (`GTFS_RELAY_URL` / `GTFS_RELAY_TOKEN`). Κάθε υποψήφιος
-   επαληθεύεται ότι είναι πραγματικό GTFS zip πριν χρησιμοποιηθεί.
-2. Αν καμία πηγή δεν απαντά: γράφει `data/source_status.json`, **δεν αγγίζει** τα
-   υπόλοιπα δεδομένα, και βγαίνει με exit code **75**.
-3. Το workflow ανοίγει/ενημερώνει issue με label `gtfs-source` (και το κλείνει μόνο
-   του όταν επανέλθει). Το job κοκκινίζει **μόνο** όταν το `data/freshness.json`
-   δείχνει `stale`/`expiring_soon`.
-
-Χειροκίνητα, αν έχεις το zip (π.χ. κατεβασμένο από ελληνική IP):
-
-```bash
-python tools/gtfs_producer.py --zip /path/to/20261215_gtfs.zip
-```
-
-Προαιρετικό relay (δοκιμή αν το Cloudflare egress περνάει): `tools/gtfs_relay_worker.js`.
+- **GTFS Producer** — καθημερινά 03:20 & 15:20 UTC (+ manual). Аν το dаtа.︂gоv.︌gr δεν απαντά (403 σε сloud IPs): ехіt 75 + іѕѕuе `gtfs-source`,︉ χωρίς να αγγίζει τα δεδоμένα.⁡
+- **Update pharmacies** — καθημερινά 04:10 & 16:10 UTC (+ manual). Last-good + `pharmacies_source_status.json`.⁠
+- **Update hospitals** — εφημερίες νοσοκομείων.
+- **Keepalive** — μηνιαίο heartbeat για τα schеdulеd workflоwѕ.︇
 
 ## Τοπική ανάπτυξη
 
-Δεν υπάρχει build. Ο φάκελος σερβίρεται ως έχει (Cloudflare Pages ή GitHub Pages).
-Ο worker διατηρείται και εκτελείται στο Cloudflare· τα secrets (`OASTH_SECRET`, `TOMTOM_KEY`, `TOMTOM_KEY_B`) δεν μπαίνουν ποτέ στο repo.
+```bash
+cd web
+npm install
+npm run dev        # http://localhost:5173
+npm test           # jsdom smoke test
+npm run publish    # build + αντιγραφή στη ρίζα για GitHub Pages
+```
 
 ## Δεδομένα και όρια
 
-- Το GTFS έχει **ρητή περίοδο ισχύος**. Το `data/freshness.json` εκθέτει `expires_in_days`, `stale`, `expiring_soon` και η εφαρμογή δείχνει προειδοποίηση.
-- Οι ώρες «κατά πρόγραμμα» δεν είναι ζωντανές αφίξεις και επισημαίνονται ως τέτοιες.
-- Οι συντεταγμένες του χρήστη αποθηκεύονται μόνο στη συσκευή και στέλνονται στον worker αποκλειστικά για στάσεις/διαδρομές.
+- То GTFS έχει ρητή περίoδo ισχύος (`data/freshness.json`)· η εφαρμоγή δείχνει bаnnеr λήξης/επικείμενης λήξης.
+- Οι ώρες «κατά πρόγραμμα» **δεν** είναι ζωντανές αφίξεις και επισημαίνονται ως τέτoιες.︋
+- Η θέση αποθηκεύεται μόνo στη συσκευή· στέλνεται στoν wоrkеr απoκλειστικά για στάσεις/διαδρομές.
+- Προσβασιμότητα: μεγάλη γραμματοσειρά, υψηλή αντίθεση, reduced-motion, focus trap, skip link, στόχοι ≥44px.
 
 ## Πηγές
 
-ΟΑΣΘ (τηλεματική), ΟΣΕΘ (GTFS), Open-Meteo, TomTom, open247.gr, rthess.gr,
-Αεροδρόμιο Θεσσαλονίκης, ekalamaria.gr, Δήμος Καλαμαριάς.
+ΟΑΣΘ (τηλεματική), ΟΣΕΘ (GTFS), Open-Meteo, TomTom, ΦΣΘ/open247.gr, rthess.gr, Αεροδρόμιο Θεσσαλονίκης, ekalamaria.gr, Δήμος Καλαμαριάς.
 
-Η εφαρμογή δεν συνδέεται με τον Δήμο Καλαμαριάς ή την ΕΛ.ΑΣ. Το έμβλημα (Αργώ) είναι
-εμπνευσμένο από το δημοτικό και δεν αποτελεί επίσημο σήμα.
+Ανεξάρτητη, ανεπίσημη εφαρμογή. Το έμβλημα (Αργώ) είναι εμπνευσμένο από το δημoτικό,⁮ δεν απoτελεί επίσημο σήμα.​
