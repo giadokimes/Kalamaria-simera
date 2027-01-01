@@ -2,7 +2,7 @@
 import { api, localData } from './api';
 import { set, state, local } from './store';
 import { athensNow, ageMin, addDays, fmtMin } from './time';
-import { currentPos, distKm } from './geo';
+import { currentPos, distKm, walkMin } from './geo';
 import { loadCatalog, nearestStops, nextDepartures, indexEntryForDisplay, loadIndex, loadTimetable, activeServicesFor } from './gtfs';
 
 /* ---------- Μετρό (στατικό ωράριο, ρητή πηγή) ---------- */
@@ -232,7 +232,8 @@ async function nextAcrossNetwork(now: any): Promise<any> {
   const active = await activeServicesFor(now.dateStr);
   if (!active.length) return null;
   const p = currentPos();
-  let best: any = null;
+  let best: any = null; let bestCatch: any = null;
+  const better = (a: any, b: any) => !b || a.minutes < b.minutes || (a.minutes === b.minutes && a.dist < b.dist);
   for (const entry of idx.lines || []) {
     const tt = await loadTimetable(entry.file);
     if (!tt || !Array.isArray(tt.entries)) continue;
@@ -242,6 +243,8 @@ async function nextAcrossNetwork(now: any): Promise<any> {
       const stop = stopByCode[String(en.stop_code)];
       if (!stop) continue;
       const dir = (entry.directions || []).find((d: any) => String(d.direction_id) === String(en.direction_id));
+      const dist = distKm(p.lat, p.lng, stop.stop_lat, stop.stop_lon);
+      const walk = walkMin(dist);
       for (const sid of Object.keys(en.by_service || {})) {
         if (!active.includes(sid)) continue;
         for (const t of en.by_service[sid]) {
@@ -249,14 +252,15 @@ async function nextAcrossNetwork(now: any): Promise<any> {
           if (!m) continue;
           const mins = (+m[1]) * 60 + (+m[2]);
           if (mins < now.minutes) continue;
-          const dist = distKm(p.lat, p.lng, stop.stop_lat, stop.stop_lon);
           const cand = { minutes: mins - now.minutes, line: entry.display, toward: dir ? dir.toward : '', live: false, stop: stop.stop_name, ts: Date.now(), hhmm: fmtMin(mins), plus: mins >= 1440, dist };
-          if (!best || cand.minutes < best.minutes || (cand.minutes === best.minutes && cand.dist < best.dist)) best = cand;
+          if (better(cand, best)) best = cand;
+          // Προτίμηση σε αναχώρηση που προλαβαίνεις με τα πόδια.
+          if (cand.minutes >= walk && better(cand, bestCatch)) bestCatch = cand;
         }
       }
     }
   }
-  return best;
+  return bestCatch || best;
 }
 export async function computeNextBus() {
   const now = athensNow();

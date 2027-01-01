@@ -56,7 +56,7 @@ function check(name, ok) { results.push([name, !!ok]); }
 check('hero renders', await until(() => $('#view-now .hero')));
 check('clock ticks', await until(() => $('.hc-time') && $('.hc-time').textContent !== '--:--'));
 check('next-bus hero (live or GTFS schedule)', await until(() => $('#view-now .hero-bus')));
-check('hero shows a real countdown (not empty)', await until(() => { const n = $('#view-now .hb-num'); return n && /^\d+$/.test(n.textContent.trim()); }, 12000));
+check('hero shows a real countdown (not empty)', await until(() => { const n = $('#view-now .hb-num'); return n && /^(Τώρα|\d+)$/.test(n.textContent.trim()); }, 12000));
 check('quick actions present', $$('#view-now .qa').length >= 5);
 check('cards render', await until(() => $$('#view-now .card').length >= 3));
 

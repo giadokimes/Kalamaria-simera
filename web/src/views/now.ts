@@ -13,7 +13,7 @@ export function renderNow() {
 
   const heroBus = nb
     ? `<div class="hero-bus">
-         <div class="hb-count"><span class="hb-num">${nb.minutes}</span><span class="hb-unit">λεπτά</span></div>
+         <div class="hb-count"><span class="hb-num">${nb.minutes <= 0 ? 'Τώρα' : nb.minutes}</span>${nb.minutes <= 0 ? '' : '<span class="hb-unit">λεπτά</span>'}</div>
          <div class="hb-info">
            <div class="hb-line"><span class="line-badge">${esc(nb.line)}</span><span class="hb-toward">${esc(nb.toward || '')}</span></div>
            <div class="hb-stop">${icon('pin', 14)} ${esc(nb.stop || '')}</div>
