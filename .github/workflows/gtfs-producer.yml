@@ -3,16 +3,23 @@
 # Σημείωση: το GitHub schedule είναι best-effort (μπορεί να καθυστερήσει) και
 # απενεργοποιείται μετά από 60 ημέρες αδράνειας του repo. Γι' αυτό υπάρχει
 # και χειροκίνητη εκκίνηση (workflow_dispatch).
+#
+# 2027-01: το data.gov.gr επιστρέφει 403 σε cloud IPs (GitHub runners). Όταν η
+# πηγή δεν είναι προσβάσιμη, ο producer βγαίνει με exit 75, γράφει
+# data/source_status.json, ανοίγει/ενημερώνει issue με label `gtfs-source`, και
+# το job ΔΕΝ κοκκινίζει παρά μόνο όταν τα δεδομένα λήγουν (freshness.json).
 
 name: GTFS Producer
 
 on:
   schedule:
     - cron: "20 3 * * *"
+    - cron: "20 15 * * *"   # 2η προσπάθεια μέσα στην ημέρα
   workflow_dispatch: {}
 
 permissions:
   contents: write
+  issues: write
 
 concurrency:
   group: gtfs-producer
@@ -24,24 +31,113 @@ jobs:
     timeout-minutes: 25
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Setup Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: "3.11"
 
       - name: Run producer
+        id: produce
+        continue-on-error: true
+        env:
+          # Προαιρετικό relay (Cloudflare Worker) - βλ. tools/gtfs_relay_worker.js
+          GTFS_RELAY_URL: ${{ vars.GTFS_RELAY_URL }}
+          GTFS_RELAY_TOKEN: ${{ secrets.GTFS_RELAY_TOKEN }}
         run: python tools/gtfs_producer.py
 
       - name: Commit data (only data/)
+        if: steps.produce.outcome == 'success'
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add data/
           if git diff --cached --quiet; then
             echo "Καμία αλλαγή στα δεδομένα."
-          else
-            git commit -m "GTFS producer: data update $(date -u +%Y-%m-%dT%H:%MZ)"
-            git push
+            exit 0
           fi
+          git commit -m "GTFS producer: data update $(date -u +%Y-%m-%dT%H:%MZ)"
+          # Το «Update Hospitals JSON» γράφει στο ίδιο branch· κάνε rebase πριν το push.
+          ok=0
+          for i in 1 2 3; do
+            if git pull --rebase origin main && git push; then ok=1; break; fi
+            sleep 5
+          done
+          if [ "$ok" != "1" ]; then
+            echo "::error::Το push απέτυχε μετά από 3 προσπάθειες."
+            exit 1
+          fi
+
+      - name: Άνοιγμα/ενημέρωση issue όταν η πηγή δεν απαντά
+        if: steps.produce.outcome == 'failure'
+        uses: actions/github-script@v9
+        with:
+          script: |
+            const fs = require('fs');
+            let st = {};
+            try { st = JSON.parse(fs.readFileSync('data/source_status.json', 'utf8')); } catch (e) {}
+            const body = [
+              'Το `GTFS Producer` δεν μπόρεσε να κατεβάσει το GTFS.',
+              '',
+              '- Ώρα (UTC): `' + new Date().toISOString() + '`',
+              '- Run id: `' + context.runId + '`',
+              '',
+              '```json',
+              JSON.stringify(st, null, 2).slice(0, 1500),
+              '```',
+              '',
+              'Τα δεδομένα στο `data/` **δεν** άλλαξαν. Δες `data/freshness.json` για το έως πότε ισχύουν.',
+            ].join('\n');
+            const { data: open } = await github.rest.issues.listForRepo({
+              owner: context.repo.owner, repo: context.repo.repo,
+              state: 'open', labels: 'gtfs-source', per_page: 5,
+            });
+            if (open.length) {
+              await github.rest.issues.createComment({
+                owner: context.repo.owner, repo: context.repo.repo,
+                issue_number: open[0].number, body,
+              });
+            } else {
+              await github.rest.issues.create({
+                owner: context.repo.owner, repo: context.repo.repo,
+                title: 'GTFS Producer: η πηγή GTFS (data.gov.gr) δεν είναι προσβάσιμη',
+                body, labels: ['gtfs-source'],
+              });
+            }
+
+      - name: Κλείσιμο issue όταν η πηγή επανέλθει
+        if: steps.produce.outcome == 'success'
+        uses: actions/github-script@v9
+        with:
+          script: |
+            const { data: open } = await github.rest.issues.listForRepo({
+              owner: context.repo.owner, repo: context.repo.repo,
+              state: 'open', labels: 'gtfs-source', per_page: 5,
+            });
+            for (const i of open) {
+              await github.rest.issues.createComment({
+                owner: context.repo.owner, repo: context.repo.repo,
+                issue_number: i.number,
+                body: 'Επανήλθε: το GTFS κατέβηκε επιτυχώς και τα δεδομένα ενημερώθηκαν.',
+              });
+              await github.rest.issues.update({
+                owner: context.repo.owner, repo: context.repo.repo,
+                issue_number: i.number, state: 'closed',
+              });
+            }
+
+      - name: Αποτυχία μόνο όταν τα δεδομένα λήγουν
+        if: steps.produce.outcome == 'failure'
+        run: |
+          python - <<'PY'
+          import json, sys
+          f = json.load(open('data/freshness.json', encoding='utf-8'))
+          print('expires_in_days=%s stale=%s expiring_soon=%s' % (
+              f.get('expires_in_days'), f.get('stale'), f.get('expiring_soon')))
+          if f.get('stale') or f.get('expiring_soon'):
+              print('::error::Τα στατικά δεδομένα έληξαν/λήγουν και η πηγή δεν είναι προσβάσιμη.')
+              sys.exit(1)
+          print('::warning::Η πηγή δεν είναι προσβάσιμη, αλλά τα δεδομένα ισχύουν ακόμη (λήξη %s).'
+                % ((f.get('period') or {}).get('end')))
+          PY

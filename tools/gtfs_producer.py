@@ -25,17 +25,30 @@ Kalamaria-info GTFS Producer v3
 5. Διόρθωση κεφαλίδας calendar.txt (case/BOM) και ειλικρινές mode:
    «calendar+dates» μόνο όταν τα weekly είναι πραγματικά χρησιμοποιήσιμα.
 6. compass ανά μοτίβο από το τερματικό· οι άγνωστοι τερματικοί καταγράφονται.
+
+Νέο στη v3.1 (2027-01):
+7. Πολλαπλές πηγές με σειρά: CKAN -> env GTFS_SOURCE_URL -> pinned fallbacks
+   -> προαιρετικό relay (GTFS_RELAY_URL). Κάθε υποψήφιος επαληθεύεται ότι
+   είναι πραγματικό GTFS zip πριν χρησιμοποιηθεί.
+8. Το data.gov.gr απαντά 403 σε cloud IPs (GitHub runners): όταν καμία πηγή
+   δεν είναι προσβάσιμη, γράφουμε data/source_status.json και βγαίνουμε με
+   exit code 75 (EX_TEMPFAIL) ΧΩΡΙΣ να πειράξουμε τα υπόλοιπα δεδομένα.
+9. --zip <file>: χειροκίνητη εκτέλεση από τοπικό zip (χωρίς δίκτυο).
 """
 
+import argparse
 import csv
 import io
 import os
 import re
+import sys
 import json
 import time
 import math
 import hashlib
 import zipfile
+import urllib.error
+import urllib.parse
 import urllib.request
 from datetime import datetime, date, timedelta, timezone
 
@@ -45,12 +58,23 @@ DATA = os.path.join(ROOT, "data")
 CKAN = "https://data.gov.gr/api/3/action/package_show?id="
 OSETH_DATASET = "dedomena-astikon-sygkoinonion-p-e-thessalonikis"
 OASTH_DATASET = "oasth-gtfs"
-OSETH_FALLBACK = (
+OSETH_FALLBACKS = (
+    # 11/12/2026-10/06/2027 (πιο πρόσφατο γνωστό)
     "https://data.gov.gr/dataset/42c9a7da-c86c-48b1-914c-f340e8bef00d/resource/"
-    "9b6fb1db-ac37-44b3-a2d0-6928f2f5c47f/download/20261210_gtfs.zip"
+    "86693f64-4ae7-4476-814e-9cddfda3024a/download/20261215_gtfs.zip",
+    # 03/12/2026-23/12/2026 (προηγούμενο)
+    "https://data.gov.gr/dataset/42c9a7da-c86c-48b1-914c-f340e8bef00d/resource/"
+    "9b6fb1db-ac37-44b3-a2d0-6928f2f5c47f/download/20261210_gtfs.zip",
 )
-UA = "Mozilla/5.0 (compatible; KalamariaInfoProducer/3.0)"
+OSETH_FALLBACK = OSETH_FALLBACKS[0]
+UA = "Mozilla/5.0 (compatible; KalamariaInfoProducer/3.1)"
 FETCH_OASTH = os.environ.get("FETCH_OASTH", "0") == "1"
+EXIT_SOURCE_UNAVAILABLE = 75  # EX_TEMPFAIL (βλ. sysexits)
+
+
+class SourceUnavailable(RuntimeError):
+    """Καμία πηγή GTFS δεν ήταν προσβάσιμη σε αυτή την εκτέλεση."""
+
 
 G2L = {"Α": "A", "Β": "B", "Ε": "E", "Ζ": "Z", "Η": "H", "Ι": "I", "Κ": "K",
        "Μ": "M", "Ν": "N", "Ο": "O", "Ρ": "P", "Τ": "T", "Υ": "Y", "Χ": "X"}
@@ -143,21 +167,43 @@ def compass(toward, circular):
     return "U"
 
 
-def http_get(url, tries=4, timeout=180):
-    last = None
+class HttpError(RuntimeError):
+    def __init__(self, message, status=None):
+        super().__init__(message)
+        self.status = status
+
+
+def http_get(url, tries=4, timeout=180, headers=None):
+    """GET με retry. Δεν ξαναδοκιμάζει σε 4xx που δεν θα αλλάξουν (403/404/410)."""
+    last, last_status = None, None
+    hdr = {"User-Agent": UA, "Accept": "*/*",
+           "Accept-Language": "el-GR,el;q=0.9,en;q=0.8"}
+    if headers:
+        hdr.update(headers)
     for i in range(tries):
         try:
-            req = urllib.request.Request(url, headers={"User-Agent": UA, "Accept": "*/*"})
+            req = urllib.request.Request(url, headers=hdr)
             with urllib.request.urlopen(req, timeout=timeout) as r:
                 return r.read()
-        except Exception as e:
-            last = str(e)
+        except urllib.error.HTTPError as e:
+            last, last_status = "HTTP %s %s" % (e.code, e.reason), e.code
             log("  retry %d/%d %s" % (i + 1, tries, last))
-            time.sleep(2 + 2 * i)
-    raise RuntimeError("download failed: %s" % last)
+            if e.code in (401, 403, 404, 410):
+                break  # μη επαναλαμβανόμενο (π.χ. WAF 403 σε cloud IP)
+            time.sleep(min(2 + 2 * i, 15))
+        except Exception as e:
+            last, last_status = str(e), None
+            log("  retry %d/%d %s" % (i + 1, tries, last))
+            time.sleep(min(2 + 2 * i, 15))
+    raise HttpError("download failed: %s" % last, last_status)
 
 
 def athens_today():
+    try:
+        from zoneinfo import ZoneInfo
+        return datetime.now(ZoneInfo("Europe/Athens")).date()
+    except Exception:
+        pass
     now = datetime.now(timezone.utc)
 
     def ls(m):
@@ -168,6 +214,84 @@ def athens_today():
 
     off = 3 if ls(3) <= now.date() < ls(10) else 2
     return (now + timedelta(hours=off)).date()
+
+
+def looks_like_gtfs(blob):
+    """Αληθές μόνο αν το blob είναι zip με τα βασικά αρχεία GTFS."""
+    if not blob or len(blob) < 512 or blob[:2] != b"PK":
+        return False
+    try:
+        zf = zipfile.ZipFile(io.BytesIO(blob))
+        names = {os.path.basename(n).lower() for n in zf.namelist()}
+    except Exception:
+        return False
+    return {"routes.txt", "stops.txt", "trips.txt", "stop_times.txt"} <= names
+
+
+def _relay(target):
+    """Επιστρέφει το URL του relay (αν έχει οριστεί GTFS_RELAY_URL)."""
+    base = (os.environ.get("GTFS_RELAY_URL") or "").strip()
+    if not base:
+        return None
+    sep = "&" if "?" in base else "?"
+    return base + sep + "url=" + urllib.parse.quote(target, safe="")
+
+
+def source_candidates(src):
+    """Σειρά προτεραιότητας: CKAN -> env -> pinned -> relay."""
+    seen, out = set(), []
+
+    def add(label, url, headers=None):
+        if not url or url in seen:
+            return
+        seen.add(url)
+        out.append({"label": label, "url": url, "headers": headers})
+
+    add("ckan", (src or {}).get("url"))
+    add("env:GTFS_SOURCE_URL", (os.environ.get("GTFS_SOURCE_URL") or "").strip())
+    for i, u in enumerate(OSETH_FALLBACKS, 1):
+        add("pinned-%d" % i, u)
+    token = (os.environ.get("GTFS_RELAY_TOKEN") or "").strip()
+    if os.environ.get("GTFS_RELAY_URL"):
+        for c in list(out):
+            add("relay:" + c["label"], _relay(c["url"]),
+                {"X-Relay-Token": token} if token else None)
+    return out
+
+
+def write_source_status(ok, attempts=None, error=None, src=None):
+    """Καταγράφει το αποτέλεσμα της τελευταίας προσπάθειας λήψης (και σε αποτυχία)."""
+    p = os.path.join(DATA, "source_status.json")
+    prev = {}
+    if os.path.exists(p):
+        try:
+            with open(p, "r", encoding="utf-8") as f:
+                prev = json.load(f)
+        except Exception:
+            prev = {}
+    if not prev.get("last_success_utc"):
+        # αρχικό seed από το τελευταίο επιτυχημένο freshness.json
+        try:
+            with open(os.path.join(DATA, "freshness.json"), "r", encoding="utf-8") as f:
+                prev["last_success_utc"] = json.load(f).get("generated_at_utc")
+        except Exception:
+            pass
+    now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    out = {"checked_at_utc": now,
+           "ok": bool(ok),
+           "error": error,
+           "attempts": (attempts or [])[-12:],
+           "last_success_utc": now if ok else prev.get("last_success_utc"),
+           "last_success_source": (src or {}).get("url") if ok else prev.get("last_success_source")}
+    write_json("source_status.json", out)
+    return out
+
+
+def parse_args(argv=None):
+    ap = argparse.ArgumentParser(description="Kalamaria-info GTFS producer")
+    ap.add_argument("--zip", dest="zip", default=None,
+                    help="τοπικό GTFS zip (χειροκίνητη εκτέλεση χωρίς δίκτυο)")
+    return ap.parse_args(argv)
 
 
 def parse_period(name):
@@ -292,32 +416,85 @@ def dist_m(a, b, c, d):
 
 
 def write_json(rel, obj):
+    """Ατομική εγγραφή: πρώτα tmp, μετά os.replace (δεν αφήνει μισογραμμένο JSON)."""
     p = os.path.join(DATA, rel)
     os.makedirs(os.path.dirname(p), exist_ok=True)
-    with open(p, "w", encoding="utf-8") as f:
+    tmp = p + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
         json.dump(obj, f, ensure_ascii=False, separators=(",", ":"))
+    os.replace(tmp, p)
     return os.path.getsize(p)
 
 
-def main():
+def main(argv=None):
+    args = parse_args(argv)
     os.makedirs(DATA, exist_ok=True)
     today = athens_today()
-    rep = {"producer": "gtfs_producer/3.0",
+    rep = {"producer": "gtfs_producer/3.1",
            "generated_at_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
            "date_athens": today.isoformat(),
            "safety": {"writes_only_under": "data/", "touches_live_path": False,
                       "uses_secrets": False},
            "warnings": [], "unknowns": [], "errors": []}
 
-    src = discover(OSETH_DATASET, OSETH_FALLBACK)
-    rep["source_oseth"] = src
-    if not src["url"]:
-        raise RuntimeError("no OSETH url")
-    blob = http_get(src["url"])
+    if args.zip:
+        with open(args.zip, "rb") as f:
+            blob = f.read()
+        src = {"dataset": OSETH_DATASET, "method": "local-zip",
+               "name": os.path.basename(args.zip), "url": None,
+               "period_start": None, "period_end": None, "candidates": 0}
+        if not looks_like_gtfs(blob):
+            raise RuntimeError("το %s δεν μοιάζει με GTFS zip" % args.zip)
+    else:
+        src = discover(OSETH_DATASET, OSETH_FALLBACKS[0])
+        attempts, blob = [], None
+        for c in source_candidates(src):
+            try:
+                b = http_get(c["url"], headers=c.get("headers"))
+            except Exception as e:
+                attempts.append({"source": c["label"], "url": c["url"], "ok": False,
+                                 "error": str(e), "http": getattr(e, "status", None)})
+                log("  x %s: %s" % (c["label"], e))
+                continue
+            if not looks_like_gtfs(b):
+                attempts.append({"source": c["label"], "url": c["url"], "ok": False,
+                                 "error": "not a gtfs zip", "bytes": len(b), "http": 200})
+                log("  x %s: δεν είναι έγκυρο GTFS zip (%d bytes)" % (c["label"], len(b)))
+                continue
+            attempts.append({"source": c["label"], "url": c["url"], "ok": True,
+                             "bytes": len(b), "http": 200})
+            log("  + %s (%d bytes)" % (c["label"], len(b)))
+            blob = b
+            if c["label"] != "ckan":
+                src["method"], src["url"] = c["label"], c["url"]
+                src.setdefault("name", None)
+            break
+        src["attempts"] = attempts
+        if blob is None:
+            write_source_status(False, attempts, "καμία πηγή GTFS δεν είναι προσβάσιμη")
+            log("! ΑΔΥΝΑΜΙΑ ΛΗΨΗΣ GTFS (πιθανό 403 από data.gov.gr σε cloud IP).")
+            log("! Τα δεδομένα στο data/ ΔΕΝ άλλαξαν. Λεπτομέρειες: data/source_status.json")
+            raise SourceUnavailable("καμία πηγή GTFS δεν είναι προσβάσιμη")
+
     src["bytes"] = len(blob)
     src["sha256"] = hashlib.sha256(blob).hexdigest()
     feed = Feed(blob)
     src["files"] = feed.names
+    if not (src.get("period_start") and src.get("period_end")):
+        # π.χ. σε --zip: πάρε την περίοδο από το feed_info.txt αν υπάρχει
+        try:
+            for fi_row in feed.rows("feed_info.txt"):
+                a = str(fi_row.get("feed_start_date") or "").strip()
+                b = str(fi_row.get("feed_end_date") or "").strip()
+                if re.match(r"^\d{8}$", a) and re.match(r"^\d{8}$", b):
+                    src["period_start"] = "%s-%s-%s" % (a[:4], a[4:6], a[6:])
+                    src["period_end"] = "%s-%s-%s" % (b[:4], b[4:6], b[6:])
+                    break
+        except Exception:
+            pass
+    rep["source_oseth"] = src
+    if not args.zip:
+        write_source_status(True, src.get("attempts"), None, src)
 
     routes = {}
     for r in feed.rows("routes.txt", required=True):
@@ -881,4 +1058,13 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    if hasattr(sys.stdout, "reconfigure"):
+        try:
+            sys.stdout.reconfigure(encoding="utf-8")
+        except Exception:
+            pass
+    try:
+        main()
+    except SourceUnavailable as exc:
+        log("SourceUnavailable: %s" % exc)
+        sys.exit(EXIT_SOURCE_UNAVAILABLE)

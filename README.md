@@ -17,9 +17,33 @@
 
 ## Αυτοματισμοί
 
-- **GTFS Producer** — καθημερινά 03:20 UTC. Δέχεται και χειροκίνητη εκκίνηση.
+- **GTFS Producer** — καθημερινά 03:20 και 15:20 UTC. Δέχεται και χειροκίνητη εκκίνηση.
 - **Keepalive** — μηνιαίο heartbeat, ώστε τα scheduled workflows να μην απενεργοποιηθούν μετά από 60 ημέρες αδράνειας.
 - **Update hospitals** — ενημέρωση εφημεριών νοσοκομείων.
+
+### Όταν η πηγή (data.gov.gr) δεν είναι προσβάσιμη
+
+Από 2026-12-28 το data.gov.gr απαντά **HTTP 403** (Azure WAF, κενό body) σε cloud IPs —
+άρα και στους GitHub-hosted runners. Το portal δουλεύει κανονικά για τους χρήστες.
+
+Ο producer δεν «σκάει» πια με traceback:
+
+1. Δοκιμάζει με σειρά: CKAN discovery → `GTFS_SOURCE_URL` (env) → pinned fallbacks
+   → προαιρετικό relay (`GTFS_RELAY_URL` / `GTFS_RELAY_TOKEN`). Κάθε υποψήφιος
+   επαληθεύεται ότι είναι πραγματικό GTFS zip πριν χρησιμοποιηθεί.
+2. Αν καμία πηγή δεν απαντά: γράφει `data/source_status.json`, **δεν αγγίζει** τα
+   υπόλοιπα δεδομένα, και βγαίνει με exit code **75**.
+3. Το workflow ανοίγει/ενημερώνει issue με label `gtfs-source` (και το κλείνει μόνο
+   του όταν επανέλθει). Το job κοκκινίζει **μόνο** όταν το `data/freshness.json`
+   δείχνει `stale`/`expiring_soon`.
+
+Χειροκίνητα, αν έχεις το zip (π.χ. κατεβασμένο από ελληνική IP):
+
+```bash
+python tools/gtfs_producer.py --zip /path/to/20261215_gtfs.zip
+```
+
+Προαιρετικό relay (δοκιμή αν το Cloudflare egress περνάει): `tools/gtfs_relay_worker.js`.
 
 ## Τοπική ανάπτυξη
 
