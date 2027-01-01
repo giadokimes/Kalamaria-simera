@@ -58,6 +58,13 @@ check('clock ticks', await until(() => $('.hc-time') && $('.hc-time').textConten
 check('next-bus hero (live or GTFS schedule)', await until(() => $('#view-now .hero-bus')));
 check('hero shows a real countdown (not empty)', await until(() => { const n = $('#view-now .hb-num'); return n && /^(Τώρα|\d+)$/.test(n.textContent.trim()); }, 12000));
 check('quick actions present', $$('#view-now .qa').length >= 5);
+// Regression: τα overlays δεν πρέπει να καλύπτουν την οθόνη κατά τη φόρτωση.
+check('overlays truly hidden on load (computed display)', (() => {
+  const m = window.getComputedStyle($('#modal-overlay')).display;
+  const s = window.getComputedStyle($('#search-overlay')).display;
+  const t = window.getComputedStyle($('#toast')).display;
+  return m === 'none' && s === 'none' && t === 'none';
+})());
 check('cards render', await until(() => $$('#view-now .card').length >= 3));
 
 // health / pharmacies (the reported bug): must never be empty
