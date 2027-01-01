@@ -146,7 +146,37 @@ export function openNowRegular(hours: any, now = athensNow()): boolean {
   return false;
 }
 // Κυριακή/αργία χωρίς δημοσιευμένη εφημερία: μόνο εφημερεύοντα λειτουργούν.
-export function isHolidayLike(now = athensNow()): boolean { return now.weekday === 0; }
+// Ορθόδοξο Πάσχα (Meeus, Ιουλιανό) → κινητές αργίες.
+function orthodoxEaster(year: number): Date {
+  const a = year % 4, b = year % 7, c = year % 19;
+  const d = (19 * c + 15) % 30, e = (2 * a + 4 * b - d + 34) % 7;
+  const month = Math.floor((d + e + 114) / 31), day = ((d + e + 114) % 31) + 1;
+  // Ιουλιανό → Γρηγοριανό (+13 για 1900–2099).
+  const dt = new Date(Date.UTC(year, month - 1, day));
+  dt.setUTCDate(dt.getUTCDate() + 13);
+  return dt;
+}
+function iso(d: Date): string { return d.toISOString().slice(0, 10); }
+function holidaysFor(year: number): Set<string> {
+  const s = new Set<string>([
+    `${year}-01-01`, `${year}-01-06`, `${year}-03-25`, `${year}-05-01`,
+    `${year}-08-15`, `${year}-10-28`, `${year}-12-25`, `${year}-12-26`,
+  ]);
+  const e = orthodoxEaster(year);
+  const off = (n: number) => { const d = new Date(e); d.setUTCDate(d.getUTCDate() + n); s.add(iso(d)); };
+  off(-48); // Καθαρά Δευτέρα
+  off(-2);  // Μεγάλη Παρασκευή
+  off(1);   // Δευτέρα του Πάσχα
+  off(50);  // Αγίου Πνεύματος
+  return s;
+}
+const holidayCache: Record<number, Set<string>> = {};
+export function isHolidayLike(now = athensNow()): boolean {
+  if (now.weekday === 0) return true;
+  const y = +now.dateStr.slice(0, 4);
+  if (!holidayCache[y]) holidayCache[y] = holidaysFor(y);
+  return holidayCache[y].has(now.dateStr);
+}
 
 /* ---------- Νοσοκομεία ---------- */
 export async function loadHospitals() {
